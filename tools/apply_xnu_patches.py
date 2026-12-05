@@ -82,10 +82,33 @@ def patch_state(xnu: Path, patch: Path) -> str:
     return "conflict"
 
 
+def series_applied(xnu: Path, patches: list[Path]) -> bool:
+    """True if the whole series is already present.
+
+    Checking each patch in isolation is not enough: a later patch can change
+    lines that an earlier patch added, so reversing the earlier patch alone
+    fails even though the series was applied.  Reverse-check the concatenated
+    series instead, which unwinds the patches in the right order.
+    """
+    combined = b"".join(patch.read_bytes() for patch in patches)
+    result = subprocess.run(
+        ["git", "-C", str(xnu), "apply", "--reverse", "--check", "-"],
+        input=combined,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def apply_patches(xnu: Path, check: bool) -> int:
     patches = sorted(PATCH_DIR.glob("*.patch"))
     if not patches:
         raise SystemExit(f"no patches in {PATCH_DIR}")
+    if series_applied(xnu, patches):
+        for patch in patches:
+            print(f"already applied {patch.name}")
+        return 0
     applied_now = 0
     for patch in patches:
         state = patch_state(xnu, patch)
